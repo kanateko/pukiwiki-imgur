@@ -2,7 +2,7 @@ import { build } from 'esbuild';
 import * as sass from 'sass';
 import postcss from 'postcss';
 import autoprefixer from 'autoprefixer';
-import { readFileSync, writeFileSync } from 'fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'fs';
 
 const PLUGIN_NAME = 'imgur';
 
@@ -40,6 +40,9 @@ async function main() {
 
     php = php.replace('/* minified js here */', escapedJs);
 
+    if (!existsSync('dist')) {
+      mkdirSync('dist', { recursive: true });
+    }
     writeFileSync(`dist/${PLUGIN_NAME}.inc.php`, php);
     console.log(`✨ Successfully generated dist/${PLUGIN_NAME}.inc.php`);
   } catch (err) {
