@@ -1,0 +1,23 @@
+{
+  "name": "pukiwiki-plugin-imgur",
+  "version": "1.1.0",
+  "description": "Imgur media plugin for PukiWiki",
+  "main": "dist/imgur.inc.php",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.js"
+  },
+  "keywords": [
+    "pukiwiki",
+    "plugin",
+    "imgur"
+  ],
+  "author": "kanateko",
+  "license": "GPL-3.0",
+  "devDependencies": {
+    "autoprefixer": "^10.4.16",
+    "esbuild": "^0.19.11",
+    "postcss": "^8.4.33",
+    "sass": "^1.69.7"
+  }
+}
