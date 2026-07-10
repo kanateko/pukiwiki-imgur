@@ -28,6 +28,7 @@ interface ImgurOptions {
   mediaStyle?: string;
   mediaClasses?: string;
   caption?: string;
+  album?: boolean;
   modalId?: string;
   containerId: string;
 }
@@ -71,6 +72,11 @@ class ImgurPlugin {
   private hydrate(): void {
     this.container.setAttribute('data-plugin-imgur-lazy-state', 'loading');
 
+    if (this.options.album) {
+      this.loadAlbum();
+      return;
+    }
+
     const query = 'plugin=imgur&mode=detect&id=' + encodeURIComponent(this.options.mediaId);
     fetch('?' + query, { credentials: 'same-origin' })
       .then(res => {
@@ -87,8 +93,13 @@ class ImgurPlugin {
       return;
     }
 
-    const extension = payload.extension?.toLowerCase();
     let mediaType = payload.mediaType?.toLowerCase();
+    if (mediaType === 'album') {
+      this.loadAlbum();
+      return;
+    }
+
+    const extension = payload.extension?.toLowerCase();
     if (!extension || (mediaType !== 'image' && mediaType !== 'video' && mediaType !== 'gifv')) {
       this.showError();
       return;
@@ -105,6 +116,122 @@ class ImgurPlugin {
     } else {
       this.renderVideo(mediaUrl, slot);
     }
+  }
+
+  private loadAlbum(): void {
+    const query = 'plugin=imgur&mode=album&id=' + encodeURIComponent(this.options.mediaId);
+    fetch('?' + query, { credentials: 'same-origin' })
+      .then(res => {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+      })
+      .then(data => this.renderAlbum(data))
+      .catch(() => this.showError());
+  }
+
+  private renderAlbum(payload: any): void {
+    const items = Array.isArray(payload?.items) ? payload.items.filter((item: any) =>
+      typeof item?.url === 'string' && (item.mediaType === 'image' || item.mediaType === 'video')
+    ) : [];
+    if (payload?.status !== 'ok' || items.length === 0) {
+      this.showError();
+      return;
+    }
+
+    const slideshow = document.createElement('span');
+    slideshow.className = 'plugin-imgur-album' + (this.options.mediaClasses ? ' ' + this.options.mediaClasses : '');
+    if (this.options.mediaStyle) slideshow.setAttribute('style', this.options.mediaStyle);
+    const viewportWidth = Number(payload.width);
+    const viewportHeight = Number(payload.height);
+    if (viewportWidth > 0 && viewportHeight > 0) {
+      slideshow.style.aspectRatio = `${viewportWidth} / ${viewportHeight}`;
+    }
+    const albumModalId = `${this.options.containerId}-album-modal`;
+
+    const previous = document.createElement('button');
+    previous.type = 'button';
+    previous.className = 'plugin-imgur-album__control plugin-imgur-album__control--previous';
+    previous.setAttribute('aria-label', '前の画像');
+    previous.textContent = '‹';
+
+    const next = document.createElement('button');
+    next.type = 'button';
+    next.className = 'plugin-imgur-album__control plugin-imgur-album__control--next';
+    next.setAttribute('aria-label', '次の画像');
+    next.textContent = '›';
+
+    const viewport = document.createElement('span');
+    viewport.className = 'plugin-imgur-album__viewport';
+    const hasFixedHeight = this.options.mediaStyle?.includes('height:') ?? false;
+    if (hasFixedHeight) viewport.style.height = '100%';
+    const counter = document.createElement('span');
+    counter.className = 'plugin-imgur-album__counter';
+
+    let index = 0;
+    const update = () => {
+      const item = items[index];
+      viewport.replaceChildren();
+      const media = item.mediaType === 'video' ? document.createElement('video') : document.createElement('img');
+      media.className = 'plugin-imgur-album__media';
+      if (hasFixedHeight) media.style.height = '100%';
+      if (media instanceof HTMLVideoElement) {
+        media.controls = true;
+        media.playsInline = true;
+        media.preload = 'metadata';
+      } else {
+        media.alt = '';
+        media.loading = 'lazy';
+        if (!this.options.disableLink) {
+          media.tabIndex = 0;
+          media.setAttribute('role', 'button');
+          media.setAttribute('aria-label', '画像を拡大表示');
+          const openImage = () => {
+            document.getElementById(albumModalId)?.remove();
+            document.body.appendChild(this.buildModal(albumModalId, item.url));
+            ImgurPlugin.openModal(albumModalId, '');
+          };
+          media.addEventListener('click', openImage);
+          media.addEventListener('keydown', event => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              openImage();
+            }
+          });
+        }
+      }
+      media.src = item.url;
+      media.addEventListener('load', () => {
+        this.container.setAttribute('data-plugin-imgur-lazy-state', 'loaded');
+        this.removeSpinner();
+      }, { once: true });
+      media.addEventListener('loadeddata', () => {
+        this.container.setAttribute('data-plugin-imgur-lazy-state', 'loaded');
+        this.removeSpinner();
+      }, { once: true });
+      media.addEventListener('error', () => this.showError(), { once: true });
+      viewport.appendChild(media);
+      counter.textContent = `${index + 1} / ${items.length}`;
+      previous.disabled = items.length < 2;
+      next.disabled = items.length < 2;
+    };
+
+    previous.addEventListener('click', () => {
+      index = (index - 1 + items.length) % items.length;
+      update();
+    });
+    next.addEventListener('click', () => {
+      index = (index + 1) % items.length;
+      update();
+    });
+
+    slideshow.append(previous, viewport, next, counter);
+    update();
+
+    const slot = this.container.querySelector('[data-plugin-imgur-media-slot]');
+    if (!slot) return;
+    let replacement: HTMLElement = slideshow;
+    if (this.options.caption) replacement = this.buildCaptionWrapper(slideshow);
+    slot.parentNode?.replaceChild(replacement, slot);
   }
 
   private renderImage(mediaUrl: string, slot: Element): void {
@@ -133,11 +260,8 @@ class ImgurPlugin {
 
       const modalElement = this.buildModal(this.options.modalId, mediaUrl);
       const modalSlot = this.container.querySelector('[data-plugin-imgur-modal-slot]');
-      if (modalSlot) {
-        modalSlot.parentNode?.replaceChild(modalElement, modalSlot);
-      } else {
-        this.container.appendChild(modalElement);
-      }
+      modalSlot?.remove();
+      document.body.appendChild(modalElement);
     }
 
     if (this.options.caption) {
@@ -439,9 +563,17 @@ class ImgurPlugin {
     });
   }
 
+  public static portalModals(): void {
+    document.querySelectorAll<HTMLElement>('.plugin-imgur-modal').forEach(modal => {
+      if (modal.parentElement !== document.body) document.body.appendChild(modal);
+    });
+  }
+
   private static openModal(modalId: string, triggerId: string): void {
     const modal = document.getElementById(modalId);
     if (!modal) return;
+
+    if (modal.parentElement !== document.body) document.body.appendChild(modal);
 
     // Ensure zoom is initialized (handles both static and dynamic markup)
     this.ensureZoomInitialized(modal);
@@ -484,10 +616,12 @@ class ImgurPlugin {
 // Global Initialization
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', () => {
+    ImgurPlugin.portalModals();
     ImgurPlugin.initAll();
     ImgurPlugin.setupGlobalEvents();
   });
 } else {
+  ImgurPlugin.portalModals();
   ImgurPlugin.initAll();
   ImgurPlugin.setupGlobalEvents();
 }
